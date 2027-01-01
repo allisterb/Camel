@@ -47,11 +47,63 @@ public abstract class CamelMCPTools : Runtime
    protected CamelMCPTools(SessionRegistry registry)
    {
         this.registry = registry;
-        jsoptions = new Options();
-        jsoptions.Host.StringCompilationAllowed = false;        
+        jsoptions = ScriptEngineOptions();
+    }
+
+    /// <summary>
+    /// The Jint options every <c>Execute</c> engine is built with. Exposed so the isolation tests pin the SHIPPED
+    /// policy rather than a copy of it: a test that rebuilds these by hand cannot notice the day one of them is
+    /// weakened, which is the only day it matters.
+    /// </summary>
+    public static Options ScriptEngineOptions()
+    {
+        var jsoptions = new Options();
+        jsoptions.Host.StringCompilationAllowed = false;
         jsoptions.ExperimentalFeatures = ExperimentalFeature.TaskInterop;
         jsoptions.Constraints.PromiseTimeout = TimeSpan.FromHours(24);
+        // The typed SDK is the security boundary: every toolkit method enforces the tool allowlist, the platform
+        // capability table, the engagement scope gate and the evidence-spoliation guard. Jint exposes every PUBLIC
+        // member of a bound CLR object unless told otherwise, and StringCompilationAllowed=false above does NOT
+        // help -- it blocks eval/Function, not member access. Without this filter a script steps around all of the
+        // above with `<toolkit>.auditEnvironment.ExecuteCommandAsync(...)`: an arbitrary command, sudo included.
+        // A fresh TypeResolver rather than mutating the one in place, which may be a shared default.
+        // Reported by Dmitry Sergeev, 2026-12. Pinned by SandboxIsolationTests.
+        jsoptions.Interop.TypeResolver = new TypeResolver { MemberFilter = IsScriptVisibleMember };
+        return jsoptions;
     }
+
+    /// <summary>
+    /// Whether a CLR member may be seen by a code-mode script. This is a CAPABILITY cut, not a blocklist of
+    /// dangerous method names: it denies any member that hands script a REFERENCE to an audit environment (or to
+    /// configuration). The danger is not <c>ExecuteCommandAsync</c> itself -- that is the toolkits' own legitimate
+    /// engine -- but a script holding the object it lives on. Cut the references and the methods are unreachable,
+    /// including any added later.
+    /// <para>Five public members currently hand one out: <c>Toolkit.auditEnvironment</c>,
+    /// <c>AuditEnvironment.HostEnvironment</c>, <c>AuditFileSystemInfo.AuditEnvironment</c>,
+    /// <c>CamelPenTestToolkitsApi.Environment</c> and
+    /// <c>SessionContext.Environment</c>. Only the first two are reachable from a bound global today; filtering by
+    /// TYPE rather than by name keeps the other three -- and whatever is added next -- closed by default.</para>
+    /// <para>Note that the two reachable handles name DIFFERENT machines, and the escape reached both: verified
+    /// against a live session, <c>auditEnvironment</c> ran a command on the SIFT workstation over SSH while
+    /// <c>auditEnvironment.HostEnvironment</c> ran one on the machine hosting this MCP server process — the
+    /// analyst's own box in the remote-SIFT deployment. (When Camel is installed ON the workstation instead,
+    /// <c>auditEnvironment</c> is itself a <c>LocalEnvironment</c> and <c>HostEnvironment</c> is null.)</para>
+    /// <para>Array element types and generic arguments are unwrapped, so an <c>AuditEnvironment[]</c> or a
+    /// <c>Task&lt;AuditEnvironment&gt;</c> cannot slip past.</para>
+    /// </summary>
+    static bool IsScriptVisibleMember(MemberInfo member) => member switch
+    {
+        FieldInfo f => !LeaksHostAccess(f.FieldType),
+        PropertyInfo p => !LeaksHostAccess(p.PropertyType),
+        MethodInfo m => !LeaksHostAccess(m.ReturnType),
+        _ => true,
+    };
+
+    /// <summary>Whether <paramref name="type"/> is, wraps, or contains a handle to the host or its configuration.</summary>
+    static bool LeaksHostAccess(Type type) =>
+        typeof(AuditEnvironment).IsAssignableFrom(type) || typeof(IConfiguration).IsAssignableFrom(type)
+        || (type.IsArray && LeaksHostAccess(type.GetElementType()!))
+        || (type.IsGenericType && type.GetGenericArguments().Any(LeaksHostAccess));
 
     [McpServerTool(Name = "SetCaseId"), Description(
         "Set the case identifier for this session's audit trail. Call this ONCE at the start of an investigation " +

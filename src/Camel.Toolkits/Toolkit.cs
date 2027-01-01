@@ -638,6 +638,11 @@ public abstract class Toolkit : Runtime
     public readonly string name;
     public readonly string platform;
     public readonly IConfigurationSection toolConfig;
-    public readonly AuditEnvironment auditEnvironment;
+    // Deliberately NOT public: this is the toolkit's own route to the host, and a public field on the base class
+    // made it reachable from every bound code-mode global as `<toolkit>.auditEnvironment`, stepping around the
+    // tool allowlist, the capability table, the scope gate and the evidence-spoliation guard. The Jint member
+    // filter (CamelMCPTools.IsScriptVisibleMember) is the primary defence; this narrows the surface regardless of
+    // how the object is bound. Derived toolkits in the DFIR/PenTest assemblies still use it.
+    protected internal readonly AuditEnvironment auditEnvironment;
     #endregion
 }
