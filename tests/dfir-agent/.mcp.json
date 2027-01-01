@@ -2,7 +2,10 @@
   "mcpServers": {
     "camel": {
       "type": "http",
-      "url": "http://localhost:5000"
+      "url": "http://localhost:5000",
+      "headers": {
+        "Authorization": "Bearer ${CAMEL_HTTP_TOKEN}"
+      }
     }
   }
 }

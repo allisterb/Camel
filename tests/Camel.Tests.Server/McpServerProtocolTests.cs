@@ -27,9 +27,13 @@ public class McpServerProtocolTests : TestsRuntime, IAsyncLifetime
     private WebApplication app = null!;
     private string baseUrl = "";
 
+    // This fixture's own bearer token (see TestAuth): minted here and handed to the server, never read
+    // back off the static, which races across parallel test classes.
+    private readonly string authToken = TestAuth.NewToken();
+
     public async Task InitializeAsync()
     {
-        app = CamelMCPServer.BuildHttpApp(config!);
+        app = CamelMCPServer.BuildHttpApp(config!, authToken: authToken);
         app.Urls.Clear();
         app.Urls.Add("http://127.0.0.1:0");            // ephemeral port
         await app.StartAsync();
@@ -46,7 +50,7 @@ public class McpServerProtocolTests : TestsRuntime, IAsyncLifetime
     private async Task<McpClient> NewClientAsync()
     {
         var transport = new HttpClientTransport(
-            new HttpClientTransportOptions { Endpoint = new Uri(baseUrl) },
+            new HttpClientTransportOptions { Endpoint = new Uri(baseUrl), AdditionalHeaders = TestAuth.Header(authToken) },
             NullLoggerFactory.Instance);
         return await McpClient.CreateAsync(transport);
     }

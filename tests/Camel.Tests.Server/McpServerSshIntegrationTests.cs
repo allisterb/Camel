@@ -36,6 +36,10 @@ public class McpServerSshIntegrationTests : TestsRuntime, IAsyncLifetime
     private string baseUrl = "";
     private bool connected;
 
+    // This fixture's own bearer token (see TestAuth): minted here and handed to the server, never read
+    // back off the static, which races across parallel test classes.
+    private readonly string authToken = TestAuth.NewToken();
+
     public async Task InitializeAsync()
     {
         var sshConfig = LoadConfigFile("sshtestappsettings.json");
@@ -45,7 +49,7 @@ public class McpServerSshIntegrationTests : TestsRuntime, IAsyncLifetime
             connected = probe?.IsConnected ?? false;
         if (!connected) return;
 
-        app = CamelMCPServer.BuildHttpApp(sshConfig);
+        app = CamelMCPServer.BuildHttpApp(sshConfig, authToken: authToken);
         app.Urls.Clear();
         app.Urls.Add("http://127.0.0.1:0");
         await app.StartAsync();
@@ -65,7 +69,7 @@ public class McpServerSshIntegrationTests : TestsRuntime, IAsyncLifetime
     private async Task<McpClient> NewClientAsync()
     {
         var transport = new HttpClientTransport(
-            new HttpClientTransportOptions { Endpoint = new Uri(baseUrl) },
+            new HttpClientTransportOptions { Endpoint = new Uri(baseUrl), AdditionalHeaders = TestAuth.Header(authToken) },
             NullLoggerFactory.Instance);
         return await McpClient.CreateAsync(transport);
     }
